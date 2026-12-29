@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>곰팡이 케어 · 창문·외벽 스마트 관리</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 앱 상단 헤더 -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="app-brand">
+        <div class="app-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l8 4v6c0 4.5-3.2 7.5-8 8.5-4.8-1-8-4-8-8.5V7l8-4z" />
+            <path d="M9 12.2l2 2 4-4.4" />
+          </svg>
+        </div>
+        <div>
+          <h1>곰팡이 케어</h1>
+          <p>창문 · 외벽 결로·곰팡이 관리</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span class="conn-pill" id="portStatusBadge" data-state="disconnected" title="USB 연결 상태">
+          <span class="conn-dot"></span>
+          <span id="portStatusText">연결 안 됨</span>
+        </span>
+        <button class="btn btn-primary" id="btnConnect">USB 연결</button>
+        <button class="btn btn-soft hidden" id="btnDisconnect">연결 끊기</button>
+        <button class="btn btn-sim" id="btnSimToggle" aria-expanded="false">시연하기</button>
+        <button class="btn btn-ghost" id="btnDrawerToggle" aria-expanded="false">
+          로그
+          <span class="err-dot hidden" id="parseErrBadge">0</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 필요할 때만 보이는 안내 바 (USB 포트 점유 / 분리 / file:// 안내) -->
+    <div class="notice-bar hidden" id="systemBanner" role="status">
+      <div class="notice-text">
+        <strong id="systemBannerTitle">안내</strong>
+        <span id="systemBannerText"></span>
+      </div>
+      <div class="notice-actions">
+        <button class="btn btn-xs btn-primary hidden" id="btnBannerReconnect">다시 연결</button>
+        <button class="notice-close" id="btnBannerClose" aria-label="안내 닫기">×</button>
+      </div>
+    </div>
+
+    <!-- 접이식 시연 패널 (평소에는 숨겨 깔끔한 앱 화면 유지) -->
+    <div class="sim-panel hidden" id="simBar">
+      <div class="sim-inner">
+        <div class="sim-row">
+          <div class="sim-group">
+            <span class="sim-label">자동 시연</span>
+            <button class="btn btn-xs btn-mold" id="btnSimMoldAuto">곰팡이 1→2→3</button>
+            <button class="btn btn-xs btn-cond" id="btnSimCondAuto">결로 1→2→3</button>
+            <button class="btn btn-xs btn-ghost" id="btnSimStop">중지</button>
+          </div>
+          <div class="sim-group">
+            <span class="sim-label">단계별</span>
+            <button class="btn btn-xs" id="btnSimStage1">1. 주의·렌즈ON</button>
+            <button class="btn btn-xs" id="btnSimStage2Cond">2. 결로 닦기</button>
+            <button class="btn btn-xs" id="btnSimStage2Mold">2. 곰팡이 청소</button>
+            <button class="btn btn-xs" id="btnSimStage3">3. 완료·관리안내</button>
+          </div>
+          <div class="sim-group">
+            <span class="sim-label">예외 테스트</span>
+            <button class="btn btn-xs btn-ghost" id="btnSimDupTest">중복 방지</button>
+            <button class="btn btn-xs btn-ghost" id="btnSimErrTest">오류 패킷</button>
+          </div>
+        </div>
+        <div class="sim-row sim-env">
+          <label class="env-slider">
+            <span>온도</span>
+            <input type="range" id="simTemp" min="5" max="38" step="0.1" value="23.0" />
+            <strong id="simTempVal">23.0°C</strong>
+          </label>
+          <label class="env-slider">
+            <span>습도</span>
+            <input type="range" id="simHum" min="25" max="98" step="1" value="52" />
+            <strong id="simHumVal">52%</strong>
+          </label>
+          <label class="env-slider">
+            <span>창문/벽 표면 온도</span>
+            <input type="range" id="simSurfTemp" min="0" max="32" step="0.1" value="19.5" />
+            <strong id="simSurfTempVal">19.5°C</strong>
+          </label>
+          <button class="btn btn-xs btn-primary" id="btnApplyEnv">적용</button>
+          <label class="env-check">
+            <input type="checkbox" id="chkAutoEval" checked />
+            조건 충족 시 자동 주의 알림
+          </label>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 앱 푸시 스타일 알림 팝업 스택 -->
+  <div class="push-stack" id="toastStack" aria-live="polite"></div>
+
+  <!-- 메인 앱 화면 -->
+  <main class="app-main">
+    <div class="app-grid">
+      <!-- 왼쪽: 한눈에 보는 현재 상태 + 단일 집중 창문/벽 모형 + 간편 제어 -->
+      <section class="col-primary">
+        <!-- 1. 히어로 상태 카드 (3초 안에 파악) -->
+        <div class="card hero-card" id="heroCard" data-stage="0">
+          <div class="hero-top">
+            <div class="hero-status">
+              <div class="hero-icon" id="heroIcon" aria-hidden="true">✓</div>
+              <div>
+                <div class="hero-eyebrow">
+                  <span class="stage-chip" id="stageChip">평상시 · 절전 대기</span>
+                  <span class="ep-text" id="epChip">최근 수신 --:--:--</span>
+                </div>
+                <h2 class="hero-title" id="heroTitle">지금은 쾌적하고 안전해요</h2>
+                <p class="hero-sub" id="heroSub">전력을 아끼기 위해 허스키렌즈는 꺼져 있고, 온·습도만 조용히 확인 중이에요.</p>
+              </div>
+            </div>
+            <span class="mode-badge" id="modeBadge">자동 관리</span>
+          </div>
+
+          <!-- 3단계 진행 바 -->
+          <div class="flow-steps" id="stepper" aria-label="대응 단계">
+            <div class="flow-step" data-step="1">
+              <span class="flow-num">1</span>
+              <span class="flow-label">주의 · 렌즈 ON</span>
+            </div>
+            <div class="flow-line"></div>
+            <div class="flow-step" data-step="2">
+              <span class="flow-num">2</span>
+              <span class="flow-label">1차 청소 중</span>
+            </div>
+            <div class="flow-line"></div>
+            <div class="flow-step" data-step="3">
+              <span class="flow-num">3</span>
+              <span class="flow-label">완료 · 관리 안내</span>
+            </div>
+          </div>
+
+          <!-- 핵심 수치 3개 (한눈에 들어오는 큰 숫자) -->
+          <div class="kpi-row">
+            <div class="kpi">
+              <span class="kpi-label">실내 온도</span>
+              <strong class="kpi-val"><span id="valTemp">23.0</span><small>°C</small></strong>
+              <span class="kpi-hint">쾌적 18–26°C</span>
+            </div>
+            <div class="kpi" id="kpiHum">
+              <span class="kpi-label">상대습도</span>
+              <strong class="kpi-val"><span id="valHum">52</span><small>%</small></strong>
+              <span class="kpi-hint" id="humStatusText">권장 30–50%</span>
+            </div>
+            <div class="kpi kpi-dew">
+              <span class="kpi-label">이슬점</span>
+              <strong class="kpi-val"><span id="valDew">12.6</span><small>°C</small></strong>
+              <span class="kpi-hint" id="dewStatusText">결로 기준 온도</span>
+            </div>
+          </div>
+
+          <!-- 표면 결로 여유 & 위험 게이지 (쉬운 한국어) -->
+          <div class="cond-summary">
+            <div class="cond-text">
+              <strong id="surfSummaryTitle">창문·벽 결로 안심</strong>
+              <span id="surfTempNote">표면 19.5°C · 이슬점보다 6.9°C 높아요</span>
+            </div>
+            <span class="risk-pill" id="riskBadge" data-risk="SAFE">안전</span>
+          </div>
+          <div class="gauge-wrap">
+            <div class="gauge-track">
+              <div class="gauge-fill" id="moldIndexBar" style="width: 30%"></div>
+              <span class="gauge-mark" style="left: 60%" title="60% 주의"></span>
+              <span class="gauge-mark danger" style="left: 75%" title="75% 발아 경계"></span>
+            </div>
+            <div class="gauge-labels">
+              <span>안전</span>
+              <span>주의 (60%)</span>
+              <span>곰팡이 경계 (75%)</span>
+              <span id="moldIndexText">곰팡이 환경 지수 31%</span>
+            </div>
+          </div>
+
+          <!-- 기기 3종 한 줄 상태 -->
+          <div class="device-strip">
+            <div class="device-item">
+              <span class="dev-dot ok"></span>
+              <span class="dev-name">온습도 센서</span>
+              <strong class="dev-state">측정 중</strong>
+            </div>
+            <div class="device-item">
+              <span class="dev-dot" id="camDot"></span>
+              <span class="dev-name">허스키렌즈</span>
+              <strong class="dev-state" id="camTag">절전 (OFF)</strong>
+            </div>
+            <div class="device-item">
+              <span class="dev-dot" id="servoDot"></span>
+              <span class="dev-name">청소 서보</span>
+              <strong class="dev-state" id="servoTag">대기 중</strong>
+            </div>
+            <div class="device-item">
+              <span class="dev-dot" id="detectDot"></span>
+              <span class="dev-name">감지 대상</span>
+              <strong class="dev-state" id="detectTag">없음</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 시연 집중 구역: 창문 · 외벽 라이브 뷰 + 간편 제어 -->
+        <div class="card zone-card">
+          <div class="card-head">
+            <div>
+              <h3>창문 · 외벽 집중 모니터링</h3>
+              <p>시연 구역의 결로(창문)와 곰팡이(벽면) 상태를 실시간으로 보여줘요</p>
+            </div>
+            <span class="zone-chip" id="zoneStateBadge" data-stage="0">대기 중</span>
+          </div>
+
+          <div class="wall-stage">
+            <svg viewBox="0 0 640 245" class="wall-svg" role="img" aria-label="창문과 외벽 시연 모형 상태">
+              <defs>
+                <linearGradient id="glassBg" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#e0f2fe" />
+                  <stop offset="100%" stop-color="#bae6fd" />
+                </linearGradient>
+                <linearGradient id="beamGrad" x1="0.5" y1="0" x2="0.5" y2="1">
+                  <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.34" />
+                  <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.03" />
+                </linearGradient>
+              </defs>
+
+              <!-- 우드락 벽면 배경 -->
+              <rect x="16" y="16" width="608" height="205" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2" />
+              <!-- 바닥 몰딩 -->
+              <rect x="16" y="206" width="608" height="15" rx="0" fill="#e2e8f0" />
+              <line x1="16" y1="206" x2="624" y2="206" stroke="#cbd5e1" stroke-width="2" />
+
+              <!-- 왼쪽: 창문 (결로 집중 구역) -->
+              <g id="windowZoneGroup">
+                <rect x="52" y="54" width="236" height="134" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="3" />
+                <rect x="64" y="66" width="212" height="110" rx="4" fill="url(#glassBg)" stroke="#94a3b8" stroke-width="1.5" />
+                <line x1="170" y1="66" x2="170" y2="176" stroke="#94a3b8" stroke-width="2" />
+                <line x1="64" y1="121" x2="276" y2="121" stroke="#94a3b8" stroke-width="2" />
+                <!-- 창틀 하단 -->
+                <rect x="44" y="184" width="252" height="10" rx="4" fill="#94a3b8" />
+                <text x="170" y="45" text-anchor="middle" class="svg-title">창문 구역 · 결로</text>
+              </g>
+
+              <!-- 오른쪽: 외벽 코너 (곰팡이 집중 구역) -->
+              <g id="wallZoneGroup">
+                <rect x="352" y="54" width="236" height="140" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="6 4" />
+                <line x1="470" y1="54" x2="470" y2="194" stroke="#cbd5e1" stroke-width="1.5" />
+                <text x="470" y="45" text-anchor="middle" class="svg-title">벽면 구역 · 곰팡이</text>
+                <text x="470" y="130" text-anchor="middle" class="svg-hint" id="wallStatusHint">깨끗하게 유지 중</text>
+              </g>
+
+              <!-- 하이라이트 프레임 (감지 시 활성) -->
+              <rect id="condHighlight" x="48" y="50" width="244" height="146" rx="10" fill="none" stroke="#0284c7" stroke-width="3.5" class="hidden" />
+              <rect id="moldHighlight" x="348" y="50" width="244" height="148" rx="10" fill="none" stroke="#e11d48" stroke-width="3.5" class="hidden" />
+
+              <!-- 결로 물방울 그래픽 -->
+              <g id="condDrops" class="hidden">
+                <path d="M98,136 C93,146 93,154 98,154 C103,154 103,146 98,136 Z" fill="#0284c7" opacity="0.82" />
+                <path d="M138,148 C134,156 134,162 138,162 C142,162 142,156 138,148 Z" fill="#0284c7" opacity="0.72" />
+                <path d="M214,132 C209,142 209,150 214,150 C219,150 219,142 214,132 Z" fill="#0284c7" opacity="0.82" />
+                <path d="M242,152 C238,160 238,166 242,166 C246,166 246,160 242,152 Z" fill="#0284c7" opacity="0.75" />
+                <circle cx="116" cy="166" r="3.5" fill="#0369a1" opacity="0.65" />
+                <circle cx="192" cy="164" r="4" fill="#0369a1" opacity="0.65" />
+              </g>
+
+              <!-- 곰팡이 포자 군락 그래픽 -->
+              <g id="moldSpots" class="hidden">
+                <circle cx="426" cy="158" r="11" fill="#334155" opacity="0.7" />
+                <circle cx="444" cy="168" r="7" fill="#475569" opacity="0.65" />
+                <circle cx="412" cy="172" r="6" fill="#1e293b" opacity="0.6" />
+                <circle cx="512" cy="146" r="8" fill="#334155" opacity="0.68" />
+                <circle cx="526" cy="156" r="6" fill="#475569" opacity="0.6" />
+                <circle cx="498" cy="160" r="5" fill="#1e293b" opacity="0.55" />
+              </g>
+
+              <!-- 중앙 허스키렌즈 시야각 -->
+              <g id="lensOverlay" class="hidden">
+                <polygon id="lensFov" points="320,30 70,192 570,192" fill="url(#beamGrad)" />
+              </g>
+              <g id="lensBody">
+                <rect x="298" y="6" width="44" height="26" rx="7" fill="#1e293b" stroke="#94a3b8" stroke-width="2" />
+                <circle cx="320" cy="19" r="6" fill="#64748b" id="lensEye" />
+              </g>
+
+              <!-- 서보 와이퍼/브러시 암 (결로=창문, 곰팡이=벽면) -->
+              <g id="servoArm" class="hidden" transform="translate(170, 186)">
+                <g id="servoArmRotor">
+                  <line x1="0" y1="0" x2="0" y2="-66" stroke="#0284c7" stroke-width="6" stroke-linecap="round" id="armShaft" />
+                  <rect x="-26" y="-73" width="52" height="11" rx="5" fill="#0369a1" id="armHead" />
+                </g>
+                <circle cx="0" cy="0" r="7" fill="#0f172a" />
+              </g>
+
+              <!-- 상태 라벨 -->
+              <text x="320" y="236" text-anchor="middle" class="svg-caption" id="svgCaption">
+                허스키렌즈가 절전(OFF) 상태로 창문 · 외벽 구역을 대기 중입니다
+              </text>
+            </svg>
+          </div>
+
+          <!-- 간편 제어 바 -->
+          <div class="control-bar">
+            <div class="seg-toggle" role="group" aria-label="제어 모드">
+              <button class="seg-btn active" id="btnModeAuto">자동</button>
+              <button class="seg-btn" id="btnModeManual">수동</button>
+            </div>
+            <button class="ctrl-btn cond" id="btnCleanCond">결로 닦기</button>
+            <button class="ctrl-btn mold" id="btnCleanMold">곰팡이 청소</button>
+            <button class="ctrl-btn" id="btnRescan">다시 확인</button>
+            <button class="ctrl-btn subtle" id="btnResetEp">초기화</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 오른쪽: 진짜 앱 같은 알림함 -->
+      <aside class="col-notif">
+        <div class="card notif-card">
+          <div class="notif-head">
+            <div class="notif-title-wrap">
+              <h2>알림</h2>
+              <span class="unread-badge hidden" id="unreadBadge">0</span>
+            </div>
+            <div class="notif-head-actions">
+              <button class="link-btn" id="btnMarkAllRead">모두 읽음</button>
+              <button class="link-btn muted" id="btnClearTimeline">비우기</button>
+            </div>
+          </div>
+
+          <!-- 3단계 완료 후 계속 유지되는 사후 관리 체크 카드 -->
+          <div class="care-card hidden" id="postCareCard">
+            <div class="care-card-top">
+              <span class="care-badge">추가 관리 권장</span>
+              <span class="care-sub-time" id="careCardTime"></span>
+            </div>
+            <h3>1차 청소가 끝났어요. 마무리 관리가 필요해요.</h3>
+            <p>
+              모형 청소는 <strong>1차 표면 제거(PoC)</strong>입니다. 눈에 안 보이는 포자나 결로가 남을 수 있으니
+              아래 항목을 확인한 뒤 완료해 주세요.
+            </p>
+            <div class="care-list" id="careChecklist">
+              <label class="care-check"><input type="checkbox" data-care="vent" /><span>10분 이상 환기하기 (맞통풍/환풍기)</span></label>
+              <label class="care-check"><input type="checkbox" data-care="dehum" /><span>제습기 가동하기 (목표 습도 40–50%)</span></label>
+              <label class="care-check"><input type="checkbox" data-care="wipe" /><span>마스크 착용 후 습식 2차 청소</span></label>
+              <label class="care-check"><input type="checkbox" data-care="insul" /><span>창틀 물기 · 벽면 누수 흔적 확인</span></label>
+            </div>
+            <div class="care-actions">
+              <button class="btn btn-xs btn-primary" id="btnCareRescan">다시 확인</button>
+              <button class="btn btn-xs btn-mold-soft" id="btnCareClean2">한 번 더 청소</button>
+              <button class="btn btn-xs btn-ghost" id="btnCareReset" disabled>관리 완료</button>
+            </div>
+          </div>
+
+          <!-- 알림 리스트 (날짜 + 시간 포함, localStorage 자동 저장) -->
+          <div class="notif-list" id="timelineList">
+            <div class="notif-empty" id="timelineEmpty">
+              <div class="empty-icon" aria-hidden="true">🔔</div>
+              <strong>아직 도착한 알림이 없어요</strong>
+              <p>USB로 아두이노를 연결하거나 상단 <b>시연하기</b>를 눌러<br />1 → 2 → 3단계 알림 흐름을 확인해 보세요.</p>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- 개발자 · 시리얼 로그 Drawer (기본 접힘) -->
+  <aside class="drawer hidden" id="serialDrawer" aria-label="시리얼 개발자 로그">
+    <div class="drawer-inner">
+      <div class="drawer-head">
+        <div>
+          <h3>개발자 · 시리얼 로그 <small>(115200 baud · \n 구분)</small></h3>
+          <p class="drawer-meta">
+            RX <b id="statRx">0</b> · TX <b id="statTx">0</b> · 파싱 오류 <b id="statErr" class="err-text">0</b>
+            · 중복 억제 <b id="dedupCount">0</b>건 · 히스테리시스 진입 ≥65% (또는 여유 ≤1.0°C) / 해제 ≤58%
+          </p>
+        </div>
+        <div class="drawer-actions">
+          <button class="btn btn-xs" id="btnCopyLog">복사</button>
+          <button class="btn btn-xs" id="btnClearLog">지우기</button>
+          <button class="btn btn-xs btn-ghost" id="btnDrawerClose">닫기</button>
+        </div>
+      </div>
+      <div class="drawer-inject">
+        <input
+          type="text"
+          id="manualJsonInput"
+          placeholder='JSON 직접 주입 예: {"ep":1,"stage":2,"t":23.4,"h":84,"cam":"ON","detect":"MOLD","servo":"CLEANING"}'
+        />
+        <button class="btn btn-xs btn-primary" id="btnInjectJson">전송</button>
+      </div>
+      <pre class="log-view" id="logView"></pre>
+    </div>
+  </aside>
+
+  <!-- 간결한 안전 · PoC 고지 푸터 -->
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <span>
+        <strong>안전 안내:</strong> 본 시스템은 의료 진단·치료 기기가 아닌 시연용 프로토타입(PoC)입니다.
+        실제 곰팡이 제거 시에는 포자 비산 방지를 위해 습식 청소·마스크 착용·충분한 환기를 병행하세요.
+      </span>
+      <span class="footer-ref">기준 참고: Magnus 이슬점 공식 · EPA/CDC(RH 30–50%) · 국토교통부 TDR</span>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
